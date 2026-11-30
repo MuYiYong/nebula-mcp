@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "YueShu graph database (NebulaGraph 5.x)",
-    "description": "Manage saved YueShu graph database connections below Agent presets in DSH settings. Use one read-only connection at a time. Requires the separately installed nebula-mcp Python runtime."
+    "description": "Manage YueShu database connections in DSH settings. Use one connection at a time, read-only by default. A compatible runtime lets you opt in to DML and DDL writes per connection."
   }
 }

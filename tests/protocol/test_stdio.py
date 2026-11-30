@@ -73,8 +73,9 @@ async def test_marketplace_stdio_exposes_browser_setup_and_packages_assets(tmp_p
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("writes", [False, True])
 async def test_dsh_stdio_exposes_only_restricted_tools_and_ignores_named_environment(
-    tmp_path: Path,
+    tmp_path: Path, writes: bool,
 ) -> None:
     wheel_python = os.getenv("NEBULA_WHEEL_PYTHON")
     home = tmp_path / "home"
@@ -92,19 +93,28 @@ async def test_dsh_stdio_exposes_only_restricted_tools_and_ignores_named_environ
     }
     if not wheel_python:
         env["PYTHONPATH"] = str(ROOT / "src")
+    python = wheel_python or sys.executable
+    flags = ["-I"] if wheel_python else []
+    args = [*flags, "-m", "nebula_mcp.dsh_stdio"]
+    probe = await anyio.run_process(
+        [python, *args, "--capabilities"], cwd=tmp_path, env=env, check=True,
+    )
+    assert probe.stdout.strip() == b"nebula-mcp-dsh writes-v1"
     params = StdioServerParameters(
-        command=wheel_python or sys.executable,
-        args=["-I", "-m", "nebula_mcp.dsh_stdio"] if wheel_python else ["-m", "nebula_mcp.dsh_stdio"],
-        cwd=tmp_path,
-        env=env,
+        command=python, args=[*args, *(["--allow-writes"] if writes else [])], cwd=tmp_path, env=env,
     )
 
     async with Client(params) as client:
-        tools = await client.list_tools()
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
         result = await client.call_tool("nebula_test_connection", {})
+        if writes:
+            invalid_confirmation = await client.call_tool(
+                "nebula_execute_mutation", {"statement": "INSERT (:N)", "confirm_mutation": "true"},
+            )
+            assert invalid_confirmation.is_error
+            assert invalid_confirmation.structured_content is None
 
-    # The four tools omitted here are configuration, list/switch environment, and mutation.
-    assert {tool.name for tool in tools.tools} == {
+    assert set(tools) == {
         "nebula_execute_query",
         "nebula_get_graph_schema",
         "nebula_list_graphs",
@@ -113,7 +123,13 @@ async def test_dsh_stdio_exposes_only_restricted_tools_and_ignores_named_environ
         "nebula_select_graph",
         "nebula_test_connection",
         "nebula_validate_gql",
-    }
+    } | ({"nebula_execute_mutation"} if writes else set())
+    assert tools["nebula_execute_query"].annotations.read_only_hint is True
+    if writes:
+        mutation = tools["nebula_execute_mutation"]
+        assert mutation.annotations.destructive_hint is True
+        assert mutation.annotations.idempotent_hint is False
+        assert mutation.input_schema["properties"]["confirm_mutation"]["default"] is False
     assert result.is_error is True
     error = result.structured_content["error"]
     assert error["code"] == "CONFIGURATION_REQUIRED"

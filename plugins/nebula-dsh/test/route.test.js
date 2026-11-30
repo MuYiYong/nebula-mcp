@@ -61,7 +61,7 @@ test('route admits only the owner browser peer through connection.admit', async 
   })
   for (const peer of [null, { ...browserOwner, id: 'another-peer' },
     { ...browserOwner, principal: { kind: 'member' } }]) {
-    const request = post('{"action":"restart"}', { ...jsonHeaders, origin: 'http://localhost' })
+    const request = post('{"action":"set-write-access","revision":"","id":"legacy","allowWrites":true}', { ...jsonHeaders, origin: 'http://localhost' })
     await assertResponse(await fetch(request, peer), 403, { error: 'forbidden' })
     assert.equal(admissions.at(-1), request)
     assert.equal(request.bodyUsed, false)
@@ -141,7 +141,7 @@ test('route returns the same redacted multi-connection contract for GET and succ
   const { fetch } = setup(controller)
   const get = () => fetch(new Request(url))
   const change = body => fetch(post(JSON.stringify(body)))
-  const initial = { revision: '', connections: [], activeId: null, runtime: { state: 'missing' }, mcp: { state: 'disabled' } }
+  const initial = { revision: '', connections: [], activeId: null, runtime: { state: 'missing', supportsWrites: false }, mcp: { state: 'disabled' } }
   await assertResponse(await get(), 200, initial)
   const fields = { name: 'Graph', addresses: 'graph.example.invalid:9669', username: 'reader', tls: true }
   const response = await change({ action: 'save', revision: '', ...fields, password: 'test-secret' })
@@ -151,7 +151,7 @@ test('route returns the same redacted multi-connection contract for GET and succ
   const id = row.id
   assert.equal(typeof id, 'string')
   assert.equal(typeof revision, 'string')
-  const saved = { ...initial, revision, connections: [{ ...fields, id, passwordSaved: true }] }
+  const saved = { ...initial, revision, connections: [{ ...fields, id, passwordSaved: true, allowWrites: false }] }
   await assertResponse(response, 200, saved)
   await assertResponse(await get(), 200, saved)
   await assertResponse(await change({ action: 'save', revision, ...fields, name: ' GrApH ', password: 'test-secret' }),

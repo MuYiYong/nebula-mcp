@@ -12,7 +12,7 @@ import anyio
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, SecretStr, StrictBool, ValidationError
 
 from nebula_mcp import __version__, connection_store
 from nebula_mcp.browser_setup import BrowserSetup
@@ -74,8 +74,15 @@ NON_DSH_INSTRUCTIONS = """Use nebula_list_environments and nebula_switch_environ
 connections managed by this server, not independent MCP registrations. Queries are read-only by
 default; mutations require the server switch and per-call confirmation.
 """
-DSH_INSTRUCTIONS = """This DSH connection is read-only. If configuration or connection fails,
-direct the user to Settings → NebulaGraph. Never ask for a password in chat.
+DSH_INSTRUCTIONS = """If configuration or connection fails, direct the user to Settings →
+NebulaGraph. Never ask for a password in chat. Only the user can change the connection or its access
+mode in settings.
+"""
+DSH_WRITE_INSTRUCTIONS = """The current DSH connection permits supported single GQL DML and graph
+DDL through nebula_execute_mutation only. Before calling it, show the exact statement and target
+connection/graph to the user and obtain their explicit confirmation. Confirm again if either
+changes. Never infer consent from the settings switch alone or retry an uncertain write. The
+read-only query and validation workflows below do not authorize writes.
 """
 SHARED_INSTRUCTIONS = """All database operations reuse one session until reconfiguration or shutdown.
 On GRAPH_SELECTION_REQUIRED list graphs with nebula_list_graphs, ask the user to choose a graph,
@@ -119,23 +126,32 @@ def create_server(
     service: NebulaService | None = None,
     *,
     dsh_read_only: bool = False,
+    dsh_mode: Literal["read-only", "read-write"] | None = None,
     codex_marketplace: bool = False,
 ) -> MCPServer[RuntimeState]:
     """Create a server without connecting until its lifespan starts."""
 
-    dsh_env = (
-        {name: os.environ[name] for name in (
+    if dsh_read_only and dsh_mode == "read-write":
+        raise ValueError("Conflicting DSH access modes")
+    dsh_managed = dsh_read_only or dsh_mode is not None
+    dsh_writes = dsh_mode == "read-write"
+    if dsh_managed and codex_marketplace:
+        raise ValueError("DSH and Codex marketplace modes are mutually exclusive")
+    if dsh_managed:
+        dsh_env = {name: os.environ[name] for name in (
             "NEBULA_ADDRESSES", "NEBULA_USERNAME", "NEBULA_PASSWORD", "NEBULA_TLS_ENABLED",
         ) if name in os.environ}
-        if dsh_read_only else None
-    )
-    if dsh_read_only and codex_marketplace:
-        raise ValueError("DSH and Codex marketplace modes are mutually exclusive")
-    instructions = (
-        DSH_INSTRUCTIONS if dsh_read_only else
-        (CODEX_SETUP_INSTRUCTIONS if codex_marketplace else LOCAL_INSTRUCTIONS)
-        + NON_DSH_INSTRUCTIONS
-    ) + SHARED_INSTRUCTIONS
+        # Ignore ambient NEBULA_ALLOW_MUTATIONS in both modes; only the DSH launcher opts in.
+        dsh_env["NEBULA_ALLOW_MUTATIONS"] = "true" if dsh_writes else "false"
+        instructions = DSH_INSTRUCTIONS + (
+            DSH_WRITE_INSTRUCTIONS if dsh_writes else "This DSH connection is read-only.\n"
+        )
+    else:
+        dsh_env = None
+        instructions = (
+            CODEX_SETUP_INSTRUCTIONS if codex_marketplace else LOCAL_INSTRUCTIONS
+        ) + NON_DSH_INSTRUCTIONS
+    instructions += SHARED_INSTRUCTIONS
     browser_setup = BrowserSetup() if codex_marketplace else None
 
     active_state: RuntimeState | None = None
@@ -157,7 +173,7 @@ def create_server(
             active_state = RuntimeState.ready(service)
         else:
             try:
-                if settings is None and not dsh_read_only:
+                if settings is None and not dsh_managed:
                     raw_file = os.environ.get("NEBULA_CONNECTIONS_FILE")
                     if raw_file and "NEBULA_ENVIRONMENTS" not in os.environ:
                         connections_file = Path(raw_file)
@@ -175,7 +191,7 @@ def create_server(
                     resolved, problem = (selected, None) if selected is not None else load_settings(dsh_env)
                     if problem is not None:
                         active_state = RuntimeState.unconfigured(
-                            problem, dsh_read_only=dsh_read_only, codex_marketplace=codex_marketplace
+                            problem, dsh_read_only=dsh_managed, codex_marketplace=codex_marketplace
                         )
                     else:
                         assert resolved is not None
@@ -596,6 +612,10 @@ def create_server(
     @server.tool(
         name="nebula_execute_mutation",
         description=(
+            "Execute one supported YueShu DML or graph DDL statement on the current DSH "
+            "connection. Obtain explicit user confirmation of the statement and target before "
+            "setting confirm_mutation=true. Use graph only for DML. Never retry an uncertain write."
+            if dsh_writes else
             "Execute one mutation only when NEBULA_ALLOW_MUTATIONS=true and "
             "confirm_mutation=true. This tool is destructive and returns no charts."
         ),
@@ -605,14 +625,14 @@ def create_server(
         statement: str,
         ctx: Context[RuntimeState, Any],
         graph: str | None = None,
-        confirm_mutation: bool = False,
+        confirm_mutation: StrictBool = False,
     ) -> MutationOutput:
         request = MutationInput(
             statement=statement,
             graph=graph,
             confirm_mutation=confirm_mutation,
         )
-        return await call(lambda: _service(ctx).execute_mutation(request))
+        return await call(lambda: _service(ctx).execute_mutation(request, dsh_scoped=dsh_managed))
 
     @server.resource(
         "nebula://connection",
@@ -657,12 +677,11 @@ def create_server(
                 lambda: require_active_state().require_service().get_graph_schema(request)
             )
 
-    if dsh_read_only:
-        for tool in (
-            "nebula_list_environments", "nebula_switch_environment",
-            "nebula_configure_connection", "nebula_execute_mutation",
-        ):
+    if dsh_managed:
+        for tool in ("nebula_list_environments", "nebula_switch_environment", "nebula_configure_connection"):
             server.remove_tool(tool)
+        if not dsh_writes:
+            server.remove_tool("nebula_execute_mutation")
     elif codex_marketplace:
         server.remove_tool("nebula_configure_connection")
 

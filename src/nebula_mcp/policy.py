@@ -22,6 +22,7 @@ MUTATION_KEYWORDS = frozenset(
         "LOAD",
         "MERGE",
         "REMOVE",
+        "RENAME",
         "REPLACE",
         "REVOKE",
         "SET",

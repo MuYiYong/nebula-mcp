@@ -168,7 +168,7 @@ class DatabaseGateway:
             self._graph_needs_restore = False
         return result
 
-    def _execute_sync(self, statement: str) -> ResultLike:
+    def _execute_sync(self, statement: str, retry_allowed: bool = True) -> ResultLike:
         with self._session_lock:
             selecting_graph = _SELECT_GRAPH.fullmatch(statement) is not None
             for attempt in range(2):
@@ -196,7 +196,9 @@ class DatabaseGateway:
                         suggestion="Check database availability and connection settings",
                     )
                 # On a transport failure we cannot know if a write already committed.
-                if not selecting_graph and not evaluate_policy(statement, allow_mutations=False).read_only:
+                if not retry_allowed or (
+                    not selecting_graph and not evaluate_policy(statement, allow_mutations=False).read_only
+                ):
                     raise NebulaMCPError(
                         category="connection_error",
                         database_code=database_code,
@@ -207,6 +209,9 @@ class DatabaseGateway:
 
     async def execute(self, statement: str) -> ResultLike:
         return await anyio.to_thread.run_sync(self._execute_sync, statement)
+
+    async def execute_mutation(self, statement: str) -> ResultLike:
+        return await anyio.to_thread.run_sync(self._execute_sync, statement, False)
 
     def _version_sync(self) -> str:
         with self._session_lock:

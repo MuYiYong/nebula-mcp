@@ -10,6 +10,7 @@ from uuid import uuid4
 from nebula_mcp.analysis import analyze_rows
 from nebula_mcp.config import Settings
 from nebula_mcp.database import ResultLike
+from nebula_mcp.dsh_write_policy import classify_dsh_write
 from nebula_mcp.errors import NebulaMCPError
 from nebula_mcp.models import (
     ConnectionOutput,
@@ -81,6 +82,8 @@ _MISSING_GRAPH_CODES = {"NS209", "01G03", "NR123"}
 
 class Gateway(Protocol):
     async def execute(self, statement: str) -> ResultLike: ...
+
+    async def execute_mutation(self, statement: str) -> ResultLike: ...
 
     async def version(self) -> str: ...
 
@@ -337,12 +340,15 @@ class NebulaService:
             # Missing catalog privileges must not discard an otherwise valid query result.
             return {}
 
-    async def execute_mutation(self, request: MutationInput) -> MutationOutput:
+    async def execute_mutation(
+        self, request: MutationInput, *, dsh_scoped: bool = False
+    ) -> MutationOutput:
         if not self.settings.allow_mutations:
             raise NebulaMCPError(
                 category="policy_denied",
                 message="Mutation execution is disabled",
-                suggestion="Set NEBULA_ALLOW_MUTATIONS=true only for an appropriate database account",
+                suggestion=("Check the current connection in DSH Settings → NebulaGraph" if dsh_scoped
+                            else "Set NEBULA_ALLOW_MUTATIONS=true only for an appropriate database account"),
             )
         if not request.confirm_mutation:
             raise NebulaMCPError(
@@ -352,16 +358,37 @@ class NebulaService:
             )
         if request.graph is not None:
             _require_identifier(request.graph, field="graph")
-        evidence = validate_candidate(request.statement)
-        policy = evaluate_policy(request.statement, allow_mutations=True)
-        if not evidence.valid or not policy.allowed or policy.statement_kind != "mutation":
+        if dsh_scoped:
+            kind = classify_dsh_write(request.statement)
+            if kind is None:
+                raise NebulaMCPError(
+                    category="policy_denied",
+                    message="Statement is not a supported single DSH DML or graph DDL operation",
+                    suggestion="Submit one supported statement, without procedures or administration commands",
+                )
+            if kind == "ddl" and request.graph is not None:
+                raise NebulaMCPError(
+                    category="validation_error",
+                    message="The graph option is only supported for DML",
+                    suggestion="Specify the target in the DDL statement itself",
+                )
+        else:
+            evidence = validate_candidate(request.statement)
+            policy = evaluate_policy(request.statement, allow_mutations=True)
+            if not evidence.valid or not policy.allowed or policy.statement_kind != "mutation":
+                raise NebulaMCPError(
+                    category="policy_denied",
+                    message="Statement is not an approved single mutation",
+                    suggestion="Remove placeholders, dialect residuals, and extra statements",
+                )
+        statement = self._apply_graph(request.statement, request.graph)
+        if dsh_scoped and request.graph is not None and classify_dsh_write(statement) != "dml":
             raise NebulaMCPError(
                 category="policy_denied",
-                message="Statement is not an approved single mutation",
-                suggestion="Remove placeholders, dialect residuals, and extra statements",
+                message="The graph option must form a supported USE clause",
             )
         parsed = parse_result(
-            await self.gateway.execute(self._apply_graph(request.statement, request.graph)),
+            await self.gateway.execute_mutation(statement),
             graph=self._graph_context(request.statement, request.graph),
             limits=self._limits(rows=1),
         )

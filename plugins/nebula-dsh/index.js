@@ -118,7 +118,7 @@ function decode(record) {
       if (doc.connection === null) return { revision, connections: [], activeId: null }
       const { enabled, passwordRef } = doc.connection ?? {}
       if (typeof enabled !== 'boolean' || typeof passwordRef !== 'string' || !REF.test(passwordRef)) throw new Error()
-      const connection = { id: 'legacy', name: 'Default', ...normalizeConnection(doc.connection), passwordRef }
+      const connection = { id: 'legacy', name: 'Default', ...normalizeConnection(doc.connection), passwordRef, allowWrites: false }
       return { revision, connections: [connection], activeId: enabled ? connection.id : null }
     }
     if (!Array.isArray(doc.connections) || doc.connections.length > MAX_CONNECTIONS) throw new Error()
@@ -132,7 +132,7 @@ function decode(record) {
       ids.add(id)
       names.add(key)
       refs.add(passwordRef)
-      return { id, name, ...normalizeConnection(input), passwordRef }
+      return { id, name, ...normalizeConnection(input), passwordRef, allowWrites: input.allowWrites === true }
     })
     if (doc.activeId !== null && !ids.has(doc.activeId)) throw new Error()
     return { revision, connections, activeId: doc.activeId }
@@ -187,8 +187,9 @@ export function createController(credentials, manager, findRuntime = inspectRunt
     const config = doc.connections.find(connection => connection.id === doc.activeId)
     // The display name has no effect on the server; the profile id binds this registration
     // to the active profile even when another saved profile targets the same host.
+    const allowWrites = config?.allowWrites === true && runtime.supportsWrites === true
     const identity = !disposed && config && runtime.state === 'ready' ? JSON.stringify([
-      runtime.python, config.id, config.addresses, config.username, config.tls, config.passwordRef,
+      runtime.python, config.id, config.addresses, config.username, config.tls, config.passwordRef, allowWrites,
     ]) : null
     observe()
     if (cleanupBlocked || registered?.identity !== identity) await detach()
@@ -208,7 +209,7 @@ export function createController(credentials, manager, findRuntime = inspectRunt
       const dispose = manager.register(SERVER, {
         transport: 'stdio',
         command: runtime.python,
-        args: ['-I', '-m', MODULE],
+        args: ['-I', '-m', MODULE, ...(allowWrites ? ['--allow-writes'] : [])],
         env: {
           NEBULA_ADDRESSES: config.addresses,
           NEBULA_USERNAME: config.username,
@@ -216,7 +217,7 @@ export function createController(credentials, manager, findRuntime = inspectRunt
           NEBULA_TLS_ENABLED: String(config.tls),
         },
       })
-      registered = { identity, dispose }
+      registered = { identity, dispose, allowWrites }
       status = 'connecting'
     } catch {
       status = 'registration-error'
@@ -225,8 +226,8 @@ export function createController(credentials, manager, findRuntime = inspectRunt
 
   async function snapshot(doc) {
     // Explicit projection: no reference names, secrets, paths or provider diagnostics.
-    const connections = await Promise.all(doc.connections.map(async ({ id, name, addresses, username, tls, passwordRef }) => ({
-      id, name, addresses, username, tls,
+    const connections = await Promise.all(doc.connections.map(async ({ id, name, addresses, username, tls, passwordRef, allowWrites }) => ({
+      id, name, addresses, username, tls, allowWrites,
       passwordSaved: (await credentials.describe(passwordRef)).configured,
     })))
     const slot = observe()?.status
@@ -235,11 +236,13 @@ export function createController(credentials, manager, findRuntime = inspectRunt
       revision: doc.revision,
       connections,
       activeId: doc.activeId,
-      runtime: { state: runtime.state, version: runtime.version },
+      runtime: { state: runtime.state, version: runtime.version, supportsWrites: runtime.supportsWrites === true },
       mcp: {
         state: cleanupBlocked ? 'host-restart-required' :
           knownStates.has(live?.state) ? live.state : status,
-        ...(!cleanupBlocked && live?.state === 'connected' && { toolCount: live.toolCount }),
+        ...(!cleanupBlocked && live?.state === 'connected' && {
+          toolCount: live.toolCount, allowWrites: registered.allowWrites,
+        }),
       },
     }
   }
@@ -268,7 +271,8 @@ export function createController(credentials, manager, findRuntime = inspectRunt
     }
     let { connections, activeId } = previous
     const action = body.action
-    const needsId = action === 'clear' || action === 'activate' || (action === 'save' && body.id !== undefined)
+    const needsId = ['clear', 'activate', 'set-write-access'].includes(action) ||
+      (action === 'save' && body.id !== undefined)
     const old = connections.find(candidate => candidate.id === body.id)
     if (needsId && !old) throw new SettingsError('not-found', 404)
     let newRef
@@ -294,8 +298,18 @@ export function createController(credentials, manager, findRuntime = inspectRunt
         newRef = 'DSH_NEBULA_PASSWORD_' + randomUUID().replaceAll('-', '').toUpperCase()
         retiredRef = old?.passwordRef
       }
-      const connection = { id: old?.id ?? randomUUID(), name, ...config, passwordRef: newRef ?? old.passwordRef }
+      const connection = {
+        id: old?.id ?? randomUUID(), name, ...config, passwordRef: newRef ?? old.passwordRef,
+        allowWrites: old?.allowWrites === true && !targetChanged,
+      }
       connections = old ? connections.map(candidate => candidate === old ? connection : candidate) : [...connections, connection]
+    } else if (action === 'set-write-access') {
+      if (typeof body.allowWrites !== 'boolean') throw new SettingsError('invalid')
+      if (body.allowWrites && (runtime.state !== 'ready' || runtime.supportsWrites !== true)) {
+        throw new SettingsError('writes-unsupported', 409)
+      }
+      if (old.allowWrites === body.allowWrites) return snapshot(previous)
+      connections = connections.map(candidate => candidate === old ? { ...old, allowWrites: body.allowWrites } : candidate)
     } else if (action === 'activate') {
       activeId = old.id
     } else if (action === 'deactivate') {
@@ -315,7 +329,12 @@ export function createController(credentials, manager, findRuntime = inspectRunt
       if (newRef) await credentials.unset(newRef).catch(() => {})
       throw error
     }
-    if (activeId !== previous.activeId || (newRef && old?.id === activeId)) await reconcile(next)
+    const previousActive = previous.connections.find(row => row.id === previous.activeId)
+    const nextActive = next.connections.find(row => row.id === next.activeId)
+    if (previous.activeId !== next.activeId || (previousActive && nextActive && (
+      !sameTarget(previousActive, nextActive) || previousActive.passwordRef !== nextActive.passwordRef ||
+      previousActive.allowWrites !== nextActive.allowWrites
+    ))) await reconcile(next)
     if (retiredRef) {
       try {
         await credentials.unset(retiredRef)

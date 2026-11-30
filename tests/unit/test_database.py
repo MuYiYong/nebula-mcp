@@ -300,14 +300,15 @@ async def test_graph_selection_retries_without_reselecting_the_old_graph(setting
 
 
 @pytest.mark.anyio
-async def test_connection_loss_does_not_replay_writes(settings: Settings) -> None:
+@pytest.mark.parametrize("method", ["execute", "execute_mutation"])
+async def test_connection_loss_does_not_replay_writes(settings: Settings, method: str) -> None:
     statement = "INSERT (:Account)"
     first = FakeClient(error=ConnectionResetError("private endpoint detail"))
     second = FakeClient()
     gateway, pools = open_gateway(settings, first, second)
 
     with pytest.raises(NebulaMCPError) as caught:
-        await gateway.execute(statement)
+        await getattr(gateway, method)(statement)
     assert caught.value.category == "connection_error"
     assert not caught.value.retryable
     assert first.statements == [statement]

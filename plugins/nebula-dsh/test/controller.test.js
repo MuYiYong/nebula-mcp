@@ -25,7 +25,7 @@ async function setup(t, options = {}) {
   let retained
   let beforeModify
   let nextDisposal
-  let runtime = { state: 'ready', version, python, diagnostic: 'private runtime diagnostic' }
+  let runtime = { state: 'ready', version, python, supportsWrites: options.supportsWrites === true, diagnostic: 'private runtime diagnostic' }
   const registrations = new Map()
   const subscribers = new Set()
   const changed = () => { for (const notify of subscribers) notify() }
@@ -121,9 +121,9 @@ async function setup(t, options = {}) {
   }
 }
 
-function assertRegistration(registrations, ref, addresses = base.addresses) {
+function assertRegistration(registrations, ref, addresses = base.addresses, writes = false) {
   assert.deepEqual([...registrations], [[serverName, {
-    transport: 'stdio', command: python, args: ['-I', '-m', 'nebula_mcp.dsh_stdio'],
+    transport: 'stdio', command: python, args: ['-I', '-m', 'nebula_mcp.dsh_stdio', ...(writes ? ['--allow-writes'] : [])],
     env: {
       NEBULA_ADDRESSES: addresses,
       NEBULA_USERNAME: base.username,
@@ -143,15 +143,15 @@ async function twoConnections(controller) {
 test('supports zero or one active saved connection and clears without automatic fallback', async t => {
   const { controller, events, secrets, registrations } = await setup(t)
   assert.deepEqual(await controller.read(), {
-    revision: '', connections: [], activeId: null, runtime: { state: 'ready', version }, mcp: { state: 'disabled' },
+    revision: '', connections: [], activeId: null, runtime: { state: 'ready', version, supportsWrites: false }, mcp: { state: 'disabled' },
   })
   const { second, one, two, addresses } = await twoConnections(controller)
   const [firstRef, secondRef] = secrets.keys()
   assert.match(firstRef, /^DSH_NEBULA_PASSWORD_[0-9A-F]{32}$/)
   assert.notEqual(firstRef, secondRef)
   assert.deepEqual(second.connections, [
-    { ...base, id: one, passwordSaved: true },
-    { ...base, id: two, name: 'Secondary', addresses, passwordSaved: true },
+    { ...base, id: one, passwordSaved: true, allowWrites: false },
+    { ...base, id: two, name: 'Secondary', addresses, passwordSaved: true, allowWrites: false },
   ])
   assert.equal(second.activeId, null)
   assert.deepEqual(second.mcp, { state: 'disabled' })
@@ -293,7 +293,7 @@ for (const enabled of [false, true]) {
     const fixture = await setup(t, { record: legacy, secrets: [[ref, firstPassword]] })
     const { controller, secrets, registrations, events } = fixture
     const loaded = await controller.read()
-    const migrated = { ...base, id: 'legacy', name: 'Default', passwordSaved: true }
+    const migrated = { ...base, id: 'legacy', name: 'Default', passwordSaved: true, allowWrites: false }
     assert.equal(loaded.revision, 'old-revision')
     assert.deepEqual(loaded.connections, [migrated])
     assert.equal(loaded.activeId, enabled ? 'legacy' : null)
@@ -307,7 +307,7 @@ for (const enabled of [false, true]) {
     assert.equal(saved.activeId, loaded.activeId)
     assert.deepEqual(fixture.record, { kind: 'grant', payload: {
       revision: saved.revision,
-      connections: [{ ...base, id: 'legacy', name: 'Legacy renamed', passwordRef: ref }],
+      connections: [{ ...base, id: 'legacy', name: 'Legacy renamed', passwordRef: ref, allowWrites: false }],
       activeId: loaded.activeId,
     } })
     assert.notEqual(saved.revision, loaded.revision)
@@ -375,6 +375,74 @@ test('stale revisions do not mutate and a commit conflict unsets only the candid
   assertRegistration(registrations, firstRef)
 })
 
+const writeAccess = (doc, id, allowWrites) => ({ ...action('set-write-access', doc, id), allowWrites })
+
+test('persists writes per connection and only launches them for the opted-in active target', async t => {
+  const fixture = await setup(t, { supportsWrites: true })
+  const { controller, events, registrations, secrets, setLive } = fixture
+  const { second, one, two, addresses } = await twoConnections(controller)
+  const [firstRef, secondRef] = secrets.keys()
+  const active = await controller.change(action('activate', second, one))
+  events.length = 0
+  const optedIn = await controller.change(writeAccess(active, two, true))
+  assert.deepEqual(optedIn.connections.map(row => row.allowWrites), [false, true])
+  assert.deepEqual(events, [['commit', one]])
+  assertRegistration(registrations, firstRef)
+  const switched = await controller.change(action('activate', optedIn, two))
+  assertRegistration(registrations, secondRef, addresses, true)
+  setLive({ state: 'connected', toolCount: 9 })
+  assert.equal((await controller.read()).mcp.allowWrites, true)
+  const reloaded = await setup(t, { supportsWrites: true, record: structuredClone(fixture.record), secrets })
+  assertRegistration(reloaded.registrations, secondRef, addresses, true)
+  const defaultSave = await controller.change(save(switched.revision, { id: two, addresses, name: 'Renamed' }))
+  assert.equal(defaultSave.connections[1].allowWrites, true)
+  const rotated = await controller.change(save(defaultSave.revision, {
+    id: two, addresses, name: 'Renamed', password: 'test-rotated-again',
+  }))
+  assert.equal(rotated.connections[1].allowWrites, true)
+  const changedTarget = await controller.change(save(rotated.revision, {
+    id: two, name: 'Renamed', password: nextPassword, allowWrites: true,
+  }))
+  assert.equal(changedTarget.connections[1].allowWrites, false)
+  assertRegistration(registrations, [...secrets.keys()].at(-1))
+})
+
+test('revoking active writes waits for cleanup and never registers a replacement after a failed close', async t => {
+  const { controller, registrations, holdDisposal } = await setup(t, { supportsWrites: true })
+  const { second, one } = await twoConnections(controller)
+  const active = await controller.change(action('activate', second, one))
+  const writeEnabled = await controller.change(writeAccess(active, one, true))
+  assert.ok(registrations.get(serverName).args.includes('--allow-writes'))
+  const pending = holdDisposal(true)
+  const revoke = controller.change(writeAccess(writeEnabled, one, false))
+  await pending.started
+  assert.ok(registrations.get(serverName).args.includes('--allow-writes'))
+  pending.finish('cleanup')
+  const revoked = await revoke
+  assert.equal(revoked.connections[0].allowWrites, false)
+  assert.deepEqual(revoked.mcp, { state: 'host-restart-required' })
+  assert.equal(registrations.size, 0)
+})
+
+test('write access requires strict booleans, fresh revisions and a supported runtime', async t => {
+  const { controller, registrations, setRuntime } = await setup(t)
+  const { second, one } = await twoConnections(controller)
+  await assert.rejects(controller.change(writeAccess(second, one, 'true')), { code: 'invalid' })
+  await assert.rejects(controller.change(writeAccess(second, one, true)), { code: 'writes-unsupported' })
+  const active = await controller.change(action('activate', second, one))
+  await assert.rejects(controller.change(writeAccess(second, one, true)), { code: 'conflict' })
+  setRuntime({ state: 'ready', version, python, supportsWrites: true })
+  await controller.change(action('restart', active))
+  const optedIn = await controller.change(writeAccess(active, one, true))
+  assert.ok(registrations.get(serverName).args.includes('--allow-writes'))
+  setRuntime({ state: 'ready', version, python, supportsWrites: false })
+  const fallback = await controller.change(action('restart', optedIn))
+  assert.equal(fallback.connections[0].allowWrites, true)
+  assert.ok(!registrations.get(serverName).args.includes('--allow-writes'))
+  const revoked = await controller.change(writeAccess(fallback, one, false))
+  assert.equal(revoked.connections[0].allowWrites, false)
+})
+
 test('snapshots project status, runtime, and each secret without exposing private details', async t => {
   const { controller, secrets, setLive, setRuntime, registrations } = await setup(t)
   const { second, one } = await twoConnections(controller)
@@ -386,15 +454,15 @@ test('snapshots project status, runtime, and each secret without exposing privat
     revision: saved.revision,
     connections: [saved.connections[0], { ...saved.connections[1], passwordSaved: false }],
     activeId: one,
-    runtime: { state: 'ready', version },
+    runtime: { state: 'ready', version, supportsWrites: false },
     mcp: { state: 'failed' },
   }
   assert.deepEqual(await controller.read(), expected)
   setLive({ state: 'connected', toolCount: 8, error: firstPassword, command: python })
-  assert.deepEqual(await controller.read(), { ...expected, mcp: { state: 'connected', toolCount: 8 } })
+  assert.deepEqual(await controller.read(), { ...expected, mcp: { state: 'connected', toolCount: 8, allowWrites: false } })
   setRuntime({ state: 'missing', diagnostic: python })
   assert.deepEqual(await controller.change({ action: 'restart' }), {
-    ...expected, runtime: { state: 'missing', version: undefined }, mcp: { state: 'disabled' },
+    ...expected, runtime: { state: 'missing', version: undefined, supportsWrites: false }, mcp: { state: 'disabled' },
   })
   assert.equal(registrations.size, 0)
 })

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "悦数图数据库（NebulaGraph 5.x）",
-    "description": "在设置的 Agent 预设下方保存多个悦数图数据库连接、一次启用一个，在 DSH 中运行只读 GQL。需先单独安装 nebula-mcp Python 运行时。"
+    "description": "在 DSH 设置中管理悦数图数据库连接。每次使用一个连接，默认只读；运行时支持时，可按连接开启 DML 和 DDL 写入。"
   }
 }

@@ -57,13 +57,26 @@ test('finds an installed calendar-version runtime and only probes the restricted
   const probes = []
   const runtime = await inspectRuntime(root, async (...args) => {
     probes.push(args)
-    return { stdout: `nebula-mcp-dsh ${version}\n` }
+    return { stdout: args[1].at(-1) === '--version' ? `nebula-mcp-dsh ${version}\n` : 'nebula-mcp-dsh writes-v1\n' }
   })
 
-  assert.deepEqual(runtime, { state: 'ready', python, version })
-  assert.deepEqual(probes, [[python, ['-I', '-m', moduleName, '--version'], {
+  assert.deepEqual(runtime, { state: 'ready', python, version, supportsWrites: true })
+  assert.deepEqual(probes, ['--version', '--capabilities'].map(flag => [python, ['-I', '-m', moduleName, flag], {
     cwd: root, timeout: 6000, maxBuffer: 4096, windowsHide: true,
-  }]])
+  }]))
+})
+
+test('an absent or unknown capability keeps a working runtime read-only', async t => {
+  const root = await tempRoot(t)
+  const { python } = await installFixture(root)
+  for (const capability of [undefined, 'nebula-mcp-dsh writes-v2', `nebula-mcp-dsh ${version}`]) {
+    const state = await inspectRuntime(root, async (_python, args) => {
+      if (args.at(-1) === '--version') return { stdout: `nebula-mcp-dsh ${version}` }
+      if (capability === undefined) throw new Error('unrecognized arguments')
+      return { stdout: capability }
+    })
+    assert.deepEqual(state, { state: 'ready', python, version, supportsWrites: false })
+  }
 })
 
 test('rejects missing or invalid installer state before probing Python', async t => {

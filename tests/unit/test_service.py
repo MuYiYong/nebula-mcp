@@ -37,12 +37,17 @@ class FakeGateway:
     def __init__(self, results: list[FakeResult] | None = None) -> None:
         self.results = list(results or [])
         self.statements: list[str] = []
+        self.mutations: list[str] = []
 
     async def execute(self, statement: str) -> FakeResult:
         if statement.startswith("DESCRIBE GRAPH ") and not statement.startswith("DESCRIBE GRAPH TYPE "):
             return FakeResult([])
         self.statements.append(statement)
         return self.results.pop(0)
+
+    async def execute_mutation(self, statement: str) -> FakeResult:
+        self.mutations.append(statement)
+        return await self.execute(statement)
 
     async def version(self) -> str:
         return "5.3.0"
@@ -193,6 +198,56 @@ async def test_enabled_confirmed_mutation_returns_affected_counts(settings: Sett
 
     assert output.affected_nodes == 2
     assert output.affected_edges == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("statement", "graph", "executed"), [
+    ("INSERT (:N)", "demo", "USE demo\nINSERT (:N)"),
+    ("MATCH (n:N) SET n.score = 2", None, "MATCH (n:N) SET n.score = 2"),
+    ("CREATE GRAPH g TYPED t", None, "CREATE GRAPH g TYPED t"),
+    ("RENAME GRAPH g TO h", None, "RENAME GRAPH g TO h"),
+])
+async def test_dsh_confirmed_write_dispatches_once_without_rewrite(
+    settings: Settings, statement: str, graph: str | None, executed: str,
+) -> None:
+    gateway = FakeGateway([FakeResult([])])
+    service = NebulaService(mutation_settings(settings), gateway)
+    output = await service.execute_mutation(
+        MutationInput(statement=statement, graph=graph, confirm_mutation=True), dsh_scoped=True,
+    )
+    assert output.status.ok
+    assert gateway.mutations == gateway.statements == [executed]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("statement", "graph", "confirm"), [
+    ("INSERT (:N)", None, False),
+    ("CREATE GRAPH g TYPED t", "demo", True),
+    ("USE g INSERT (:N)", "other", True),
+    ("INSERT (:N) DROP GRAPH g", None, True),
+    ("GRANT ROLE r TO u", None, True),
+    ("CALL do_write()", None, True),
+])
+async def test_dsh_rejected_write_never_dispatches(
+    settings: Settings, statement: str, graph: str | None, confirm: bool,
+) -> None:
+    gateway = FakeGateway()
+    service = NebulaService(mutation_settings(settings), gateway)
+    with pytest.raises(NebulaMCPError):
+        await service.execute_mutation(
+            MutationInput(statement=statement, graph=graph, confirm_mutation=confirm), dsh_scoped=True,
+        )
+    assert gateway.statements == gateway.mutations == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("statement", ["INSERT (:N)", "MATCH (n:N) SET n.value = 2", "RENAME GRAPH g TO h"])
+async def test_query_remains_read_only_when_mutations_are_enabled(settings: Settings, statement: str) -> None:
+    gateway = FakeGateway()
+    service = NebulaService(mutation_settings(settings), gateway)
+    with pytest.raises(NebulaMCPError):
+        await service.execute_query(QueryInput(statement=statement))
+    assert gateway.statements == gateway.mutations == []
 
 
 @pytest.mark.anyio

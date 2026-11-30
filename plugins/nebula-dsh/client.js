@@ -6,8 +6,16 @@ window.__ModuleLoader__.load({
     const endpoint = '/api/nebula-dsh/settings'
     const testEndpoint = '/api/nebula-dsh/test'
     const zh = {
-      title: 'NebulaGraph', nav: 'NebulaGraph', readOnly: '只读',
-      intro: '保存多个只读连接，选择一个作为当前连接。所有 Agent 预设共用。',
+      title: 'NebulaGraph', nav: 'NebulaGraph', readOnly: '只读', readWrite: '读写',
+      intro: '所有 Agent 预设共用当前连接。每个连接默认只读，可单独允许写入。',
+      allowWrites: '允许写入', writeHint: '开启后，仅当此连接为当前连接时才允许 DML 和 DDL；仍受数据库账号权限限制。',
+      writesUnsupported: '当前运行时不支持写入。更新 NebulaGraph 运行时后，可切换为读写。',
+      writesPending: '等待权限生效', applyingAccess: '正在更新权限…', accessFailed: '权限尚未生效',
+      accessUnknown: '权限状态未确认', writeCheck: '无法确认权限是否已保存，请重新载入后再更改。',
+      writeSavedInactive: '已保存，切为当前连接时应用。',
+      writeSavedActive: '已保存；生效状态见页眉。',
+      writeReset: '保存新地址、用户名或 TLS 设置会将此连接恢复为只读。',
+      accessCleanup: '无法确认旧连接已关闭。请重启 DSH 以应用已保存的权限。',
       connection: '连接', connectionHint: '选择当前连接；点击连接可展开设置。',
       switchTo: '切换到此连接', expand: '展开设置', collapse: '收起设置',
       noActiveHint: '当前没有生效的连接；选择任意连接即可启用。',
@@ -45,8 +53,16 @@ window.__ModuleLoader__.load({
       },
     }
     const en = {
-      title: 'NebulaGraph', nav: 'NebulaGraph', readOnly: 'Read only',
-      intro: 'Save multiple read-only connections and choose one as the current connection. Every Agent preset shares it.',
+      title: 'NebulaGraph', nav: 'NebulaGraph', readOnly: 'Read only', readWrite: 'Read/write',
+      intro: 'Every Agent preset shares the current connection. Each connection is read-only unless you allow writes.',
+      allowWrites: 'Allow writes', writeHint: 'Allows DML and DDL only while this connection is current. Database permissions still apply.',
+      writesUnsupported: 'This runtime does not support writes. Update the NebulaGraph runtime to enable read/write access.',
+      writesPending: 'Waiting to apply access', applyingAccess: 'Updating access…', accessFailed: 'Access not applied',
+      accessUnknown: 'Access not confirmed', writeCheck: 'Could not confirm whether access was saved. Reload before making changes.',
+      writeSavedInactive: 'Saved. Applies when this connection is current.',
+      writeSavedActive: 'Saved. See the header for effective access.',
+      writeReset: 'Saving a new address, username, or TLS setting resets this connection to read only.',
+      accessCleanup: 'Could not confirm that the old connection closed. Restart DSH to apply the saved access mode.',
       connection: 'Connections', connectionHint: 'Choose the current connection; click a connection to edit it.',
       switchTo: 'Set as current connection', expand: 'Edit connection', collapse: 'Close settings',
       noActiveHint: 'No connection is active. Select one below to enable it.',
@@ -86,7 +102,9 @@ window.__ModuleLoader__.load({
     for (const messages of [zh, en]) {
       for (const [key, value] of Object.entries(messages.errors)) messages['errors.' + key] = value
     }
-    const errorCodes = new Set([...Object.keys(en.errors), 'forbidden', 'store'])
+    zh['errors.writes-unsupported'] = zh.writesUnsupported
+    en['errors.writes-unsupported'] = en.writesUnsupported
+    const errorCodes = new Set([...Object.keys(en.errors), 'writes-unsupported', 'forbidden', 'store'])
     delete zh.errors
     delete en.errors
     Object.assign(zh, { 'errors.forbidden': '只有已登录的 DSH 所有者可管理此连接。', 'errors.store': '无法读取或更新本机连接设置。' })
@@ -197,6 +215,51 @@ window.__ModuleLoader__.load({
       .ns-version { flex: none; font-variant-numeric: tabular-nums; }
       .ns-chevron { flex: none; color: var(--dsw-alias-label-tertiary); transition: transform 0.15s ease; }
       .ns-rowToggle[aria-expanded=true] .ns-chevron { transform: rotate(180deg); }
+      .ns-writeSwitch {
+        position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px;
+        min-block-size: 30px; font-size: 11.5px; white-space: nowrap;
+        color: var(--dsw-alias-label-secondary);
+      }
+      .ns-writeSwitch input {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .ns-switchTrack {
+        position: relative; inline-size: 28px; block-size: 16px; box-sizing: border-box;
+        border: 1px solid var(--dsw-alias-label-tertiary); border-radius: 999px;
+      }
+      .ns-switchTrack::before {
+        content: ''; position: absolute; inset-block-start: 2px; inset-inline-start: 2px;
+        inline-size: 10px; block-size: 10px; border-radius: 50%;
+        background: var(--dsw-alias-label-secondary);
+      }
+      .ns-writeSwitch input:checked + .ns-switchTrack {
+        border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary);
+      }
+      .ns-writeSwitch input:checked + .ns-switchTrack::before {
+        inset-inline-start: auto; inset-inline-end: 2px; background: var(--dsw-alias-bg-base);
+      }
+      .ns-writeSwitch input:focus-visible + .ns-switchTrack {
+        outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px;
+      }
+      .ns-writeSwitch input[aria-disabled=true] { cursor: not-allowed; }
+      .ns-writeSwitch input[aria-disabled=true] + .ns-switchTrack { opacity: 0.55; }
+      .ns-writeMode { min-inline-size: 9ch; text-align: end; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+      .ns-writeFeedback { padding: 0 16px 8px; }
+      .ns-radioItem { container-type: inline-size; }
+      @container (max-width: 420px) {
+        .ns-radioRow[data-write-control] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+        .ns-radioRow[data-write-control] .ns-radio { grid-column: 1; grid-row: 1; }
+        .ns-radioRow[data-write-control] .ns-rowToggle { grid-column: 2 / 5; grid-row: 1; }
+        .ns-radioRow[data-write-control] > .ns-iconButton { grid-column: 4; grid-row: 2; }
+        .ns-writeSwitch { grid-column: 2; grid-row: 2; justify-self: start; }
+        .ns-writeMode { grid-column: 3; grid-row: 2; }
+      }
+      @media (pointer: coarse) { .ns-writeSwitch { min-block-size: 44px; } }
+      @media (forced-colors: active) {
+        .ns-writeSwitch input { opacity: 1; position: static; inline-size: auto; block-size: auto; }
+        .ns-switchTrack { display: none; }
+      }
       .ns-iconButton {
         display: inline-flex; flex: none; align-items: center; justify-content: center;
         inline-size: 30px; block-size: 30px; padding: 0;
@@ -426,6 +489,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState('')
       const [note, setNote] = useState('')
       const [error, setError] = useState('')
+      const [accessFeedback, setAccessFeedback] = useState(null)
       const [expandedId, setExpandedId] = useState(null)
       const [form, setForm] = useState(EMPTY_FORM)
       const [baseline, setBaseline] = useState(EMPTY_FORM)
@@ -453,7 +517,8 @@ window.__ModuleLoader__.load({
       const valid = form.name.trim() !== '' && form.addresses.trim() !== '' &&
         form.username.trim() !== '' && passwordReady
       const changedElsewhere = Boolean(base && live && base.revision !== live.revision)
-      const stale = changedElsewhere || ['conflict', 'cleanup', 'not-found'].includes(error)
+      const accessRefresh = accessFeedback?.reload === true
+      const stale = accessRefresh || changedElsewhere || ['conflict', 'cleanup', 'not-found'].includes(error)
       const blocked = Boolean(busy) || stale
       const canCreate = connections.length < 20
       const loading = !base && !offline
@@ -770,8 +835,12 @@ window.__ModuleLoader__.load({
         inFlight.current = true
         generation.current++
         setBusy(action)
-        setError('')
-        setNote('')
+        const changesAccess = action === 'set-write-access'
+        if (changesAccess) setAccessFeedback({ id: data.id, pending: true })
+        else {
+          setError('')
+          setNote('')
+        }
         try {
           const value = await request(signal, { ...data, action, revision: before.revision })
           if (signal.aborted) return
@@ -814,6 +883,10 @@ window.__ModuleLoader__.load({
             setNote('removed')
             return
           }
+          if (changesAccess) {
+            setAccessFeedback({ id: data.id, saved: true })
+            return
+          }
           if (action === 'activate') {
             setNote('switched')
             return
@@ -828,6 +901,10 @@ window.__ModuleLoader__.load({
         } catch (failure) {
           if (signal.aborted) return
           const key = failure.message
+          if (changesAccess) {
+            setAccessFeedback({ id: data.id, error: key, reload: !['writes-unsupported', 'forbidden'].includes(key) })
+            return
+          }
           setError(errorCodes.has(key) ? key : 'generic')
           const field = fieldForError(key)
           if (field !== null) requestAnimationFrame(() => {
@@ -848,6 +925,7 @@ window.__ModuleLoader__.load({
         setRetrying(false)
         setBusy('')
         setError('')
+        setAccessFeedback(null)
         setNote('')
         setConfirm(null)
         setExpandedId(null)
@@ -936,10 +1014,22 @@ window.__ModuleLoader__.load({
         })
       }, [base])
 
+      const accessState = live ?? base
+      const supportsWrites = accessState?.runtime?.supportsWrites === true
+      const accessCleanup = accessState?.mcp?.state === 'host-restart-required'
+      const mcpState = accessState?.mcp?.state
+      const effectiveAccess = accessState?.mcp?.allowWrites
+      const accessLabel = accessCleanup || offline || stale || accessRefresh ? 'accessUnknown'
+        : busy === 'activate' || (busy === 'set-write-access' && accessFeedback?.id === active?.id) ? 'applyingAccess'
+        : mcpState === 'connected' && typeof effectiveAccess === 'boolean' ? (effectiveAccess ? 'readWrite' : 'readOnly')
+        : ['connecting', 'reconnecting', 'waiting-credentials'].includes(mcpState) || accessState?.runtime?.state === 'checking'
+          ? 'writesPending' : 'accessFailed'
+
       let statusKey = 'synced'
       let tone = 'success'
       if (busy !== '') {
-        statusKey = busy === 'save' ? 'saving' : busy === 'activate' ? 'switching' : 'removing'
+        statusKey = busy === 'set-write-access' ? 'applyingAccess'
+          : busy === 'save' ? 'saving' : busy === 'activate' ? 'switching' : 'removing'
         tone = 'progress'
       } else if (!base) {
         statusKey = offline ? 'unavailable' : 'checkingState'
@@ -1014,7 +1104,7 @@ window.__ModuleLoader__.load({
           field('password', t('password'), {
             type: 'password', maxLength: 2048, autoComplete: 'new-password', wide: true,
             required: !editing?.passwordSaved,
-            hint: editing?.passwordSaved ? t('keep') : t('passwordHint'),
+            hint: [editing?.passwordSaved ? t('keep') : t('passwordHint'), editing?.allowWrites && targetChanged && t('writeReset')].filter(Boolean).join(' '),
             onBlur: () => { if (form.password !== '') setPasswordCommitted(true) },
             onKeyDown: event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur()
@@ -1063,11 +1153,16 @@ window.__ModuleLoader__.load({
         const confirming = confirm === row.id
         const editorId = prefix + '-editor-' + row.id
         const rowDisabled = blocked || dirty
+        const writes = row.allowWrites === true
+        const writeDisabled = blocked || Boolean(offline) || accessRefresh || confirming || (!writes && (dirty || !supportsWrites || accessCleanup))
+        const feedback = accessFeedback?.id === row.id ? accessFeedback : null
+        const feedbackId = prefix + '-write-feedback-' + row.id
         const version = versions[row.id] ?? null
         const versionLabel = version ? 'v' + version : '-'
         return h('div', { key: row.id, className: 'ns-radioItem', 'data-accent': accentFor(row.id) },
           h('div', {
             className: 'ns-radioRow',
+            'data-write-control': true,
             'data-current': current ? 'true' : undefined,
             'data-expanded': isExpanded ? 'true' : undefined,
             'data-disabled': rowDisabled ? 'true' : undefined,
@@ -1102,6 +1197,20 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'ns-sep', 'aria-hidden': 'true' }, '·'),
                   h('span', { className: 'ns-version', title: t('version') }, versionLabel))),
               h(Chevron)),
+            h('label', { className: 'ns-writeSwitch' },
+              h('input', {
+                type: 'checkbox', role: 'switch', checked: writes,
+                'aria-label': t('allowWrites') + ' · ' + row.name,
+                'aria-describedby': [prefix + '-write-hint', !supportsWrites && prefix + '-writes-unsupported', feedback && feedbackId].filter(Boolean).join(' '),
+                'aria-disabled': writeDisabled || undefined,
+                onClick: event => { if (writeDisabled || inFlight.current) event.preventDefault() },
+                onChange: event => {
+                  if (!writeDisabled) void mutate('set-write-access', { id: row.id, allowWrites: event.currentTarget.checked })
+                },
+              }),
+              h('span', { className: 'ns-switchTrack', 'aria-hidden': true }),
+              h('span', null, t('allowWrites'))),
+            h('span', { className: 'ns-writeMode', 'aria-hidden': true }, t(writes ? 'readWrite' : 'readOnly')),
             h('button', {
               type: 'button', className: 'ns-iconButton', disabled: rowDisabled,
               title: t('remove') + ' ' + row.name,
@@ -1112,6 +1221,10 @@ window.__ModuleLoader__.load({
               },
               onClick: () => toggleConfirm(row.id),
             }, h(Trash))),
+          feedback && h('div', { className: 'ns-writeFeedback ns-hint' },
+            h('span', { id: feedbackId, role: feedback.error ? 'alert' : 'status' },
+              feedback.error ? err(feedback.error)
+                : t(feedback.pending ? 'applyingAccess' : current ? 'writeSavedActive' : 'writeSavedInactive'))),
           confirming && h('div', {
             className: 'ns-confirmRow', role: 'group', 'aria-label': t('remove') + ' ' + row.name,
           },
@@ -1172,7 +1285,7 @@ window.__ModuleLoader__.load({
 
       return h('div', {
         className: 'nebula-settings', role: 'region', 'aria-labelledby': prefix + '-title',
-        'aria-busy': busy !== '' ? 'true' : undefined,
+        'aria-busy': busy !== '' && busy !== 'set-write-access' ? 'true' : undefined,
       },
         h('style', null, css),
         h('header', { className: 'ns-hero' },
@@ -1182,7 +1295,7 @@ window.__ModuleLoader__.load({
             h('h1', { className: 'ns-title', id: prefix + '-title' }, t('title')),
             h('p', { className: 'ns-intro' }, t('intro'))),
           h('div', { className: 'ns-heroAside' },
-            h('span', { className: 'ns-tag' }, t('readOnly')),
+            active && h('span', { className: 'ns-tag', role: 'status' }, t(accessLabel)),
             h('span', { className: 'ns-status', 'data-tone': tone, role: 'status', 'aria-live': 'polite' },
               h('span', { className: 'ns-dot', 'aria-hidden': true }), t(statusKey)))),
         loading
@@ -1194,7 +1307,7 @@ window.__ModuleLoader__.load({
                 bannerButton(t(retrying ? 'retrying' : 'retry'), retry, retrying))
             : h('div', { className: 'ns-body' },
                 stale && h('div', { className: 'ns-banner', role: 'alert' },
-                  h('span', { className: 'ns-bannerText' }, err(error === 'cleanup' ? 'cleanup' : error === 'not-found' ? 'not-found' : 'conflict')),
+                  h('span', { className: 'ns-bannerText' }, accessRefresh ? t('writeCheck') : err(error === 'cleanup' ? 'cleanup' : error === 'not-found' ? 'not-found' : 'conflict')),
                   bannerButton(t('reload'), reset, busy !== '')),
                 base && offline !== '' && !stale && h('div', { className: 'ns-banner', role: 'alert' },
                   h('span', { className: 'ns-bannerText' }, err(offline),
@@ -1202,11 +1315,16 @@ window.__ModuleLoader__.load({
                   bannerButton(t(retrying ? 'retrying' : 'retry'), retry, busy !== '' || retrying)),
                 error !== '' && !stale && fieldForError(error) === null && h('div', { className: 'ns-banner', role: 'alert' },
                   h('span', { className: 'ns-bannerText' }, err(error))),
+                accessCleanup && h('div', { className: 'ns-banner', role: 'alert' }, t('accessCleanup')),
                 h('section', { className: 'ns-card', 'aria-labelledby': prefix + '-connections' },
                   h('div', { className: 'ns-cardHead ns-connectionsHead' },
                     h('div', { className: 'ns-cardHeadMain' },
                       h('h2', { className: 'ns-sectionTitle', id: prefix + '-connections' }, t('connection')),
-                      h('p', { className: 'ns-hint' }, active ? t('connectionHint') : connections.length ? t('noActiveHint') : t('connectionHint'))),
+                      h('p', { className: 'ns-hint' }, active ? t('connectionHint') : connections.length ? t('noActiveHint') : t('connectionHint')),
+                      h('p', { className: 'ns-hint', id: prefix + '-write-hint' }, t('writeHint')),
+                      connections.length > 0 && !supportsWrites && h('p', {
+                        className: 'ns-hint', id: prefix + '-writes-unsupported',
+                      }, t('writesUnsupported'))),
                     !canCreate
                       ? h('span', { className: 'ns-hint ns-cap' }, t('cap'))
                       : !draft && h('button', {

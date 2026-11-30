@@ -58,14 +58,17 @@ export async function inspectRuntime(root = dataRoot(), run = promisify(execFile
     return { state: error?.code === 'ENOENT' && !manifest ? 'missing' : 'invalid' }
   }
   try {
-    const { stdout } = await run(expected, ['-I', '-m', MODULE, '--version'], {
-      cwd: root,
-      timeout: 6000,
-      maxBuffer: 4096,
-      windowsHide: true,
-    })
+    const options = { cwd: root, timeout: 6000, maxBuffer: 4096, windowsHide: true }
+    const { stdout } = await run(expected, ['-I', '-m', MODULE, '--version'], options)
     if (stdout.trim() === `nebula-mcp-dsh ${manifest.version}`) {
-      return { state: 'ready', python: expected, version: manifest.version }
+      let supportsWrites = false
+      try {
+        const capability = await run(expected, ['-I', '-m', MODULE, '--capabilities'], options)
+        supportsWrites = capability.stdout.trim() === 'nebula-mcp-dsh writes-v1'
+      } catch {
+        // Older runtimes still support the original read-only launch contract.
+      }
+      return { state: 'ready', python: expected, version: manifest.version, supportsWrites }
     }
   } catch {
     // Never pass subprocess output (which may be sensitive) to the browser.
@@ -75,9 +78,9 @@ export async function inspectRuntime(root = dataRoot(), run = promisify(execFile
 
 
 const INSTALLER = {
-  version: '0.7.0+build.202611260104',
-  url: 'https://github.com/MuYiYong/nebula-mcp/releases/download/v26.11.26_Build0104/install.py',
-  sha256: '83907f59d8272eb3b6ccd436707ff80b89089b8c4a097a1cabfe6120d5fc079f',
+  version: '0.7.0+build.202611301200',
+  url: 'https://github.com/MuYiYong/nebula-mcp/releases/download/v26.11.30_Build1200/install.py',
+  sha256: 'f9e5bab6beaf1c605486471bb4bd98188df4c9f3140e8198e583454b7d036747',
 }
 
 // Relocatable CPython distributions used only when no managed runtime exists yet.

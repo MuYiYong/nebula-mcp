@@ -1,11 +1,11 @@
 # 高级安装与配置
 
-常规安装见 [README](../README.md)：DeepSeek Harness（DSH）通过 [dsh-marketplace](https://github.com/MuYiYong/dsh-marketplace) 安装，使用一个配置档级只读连接；Codex 通过 [codex-marketplace](https://github.com/MuYiYong/codex-marketplace) 安装，可单独配置多套环境。两种客户端共用同一插件仓库 `nebula-mcp` 与同一受管运行时，均面向悦数图数据库（NebulaGraph 5.x），当前 SDK 目标版本为 5.3，不支持开源版 NebulaGraph 3.x。
+常规安装见 [README](../README.md)：DeepSeek Harness（DSH）通过 [dsh-marketplace](https://github.com/MuYiYong/dsh-marketplace) 安装，可保存多个默认只读的连接，每次仅一个生效；Codex 通过 [codex-marketplace](https://github.com/MuYiYong/codex-marketplace) 安装，可单独配置多套环境。两种客户端共用同一插件仓库 `nebula-mcp` 与同一受管运行时，均面向悦数图数据库（NebulaGraph 5.x），当前 SDK 目标版本为 5.3，不支持开源版 NebulaGraph 3.x。
 
 <a id="dsh-runtime"></a>
 ## DeepSeek Harness 运行时
 
-DSH `0.2.2-rc.5` 或符合 `^0.2.2-rc.5` 的更新版本，可通过 [MuYiYong/dsh-marketplace](https://github.com/MuYiYong/dsh-marketplace) 安装 `dsh-nebula-mcp`。插件首次启动会自动准备受管运行时（便携 Python + 当前 Release 的 wheel/依赖），不需要手动安装 Python；下面保留的手动流程仅用于网络受限、离线或需要固定运行时的场景。
+DSH `0.2.2-rc.5` 或符合 `^0.2.2-rc.5` 的更新版本，可通过 [MuYiYong/dsh-marketplace](https://github.com/MuYiYong/dsh-marketplace) 安装 `dsh-nebula-mcp`。插件首次启动会自动准备受管运行时（便携 Python + 当前 Release 的 wheel/依赖），不需要手动安装 Python；下面的手动流程适用于网络受限、离线、更新旧版或需要固定运行时的场景。插件会复用已安装的运行时，不会自动升级共享运行时。已有运行时不支持写入时，请从 [最新 Release](https://github.com/MuYiYong/nebula-mcp/releases/latest) 下载并按以下步骤安装，再重启 DSH。
 
 自动引导会下载平台对应的便携 Python 到用户缓存目录（macOS `~/Library/Caches/nebula-mcp-bootstrap`，Linux `$XDG_CACHE_HOME/nebula-mcp-bootstrap`，Windows `%LOCALAPPDATA%\nebula-mcp-bootstrap`），校验 SHA-256，解压后执行 Release 的 `install.py --mode runtime --yes`，安装到下面的受管目录。首次需要网络，通常 1–3 分钟；失败原因会写入 DSH Host 日志（`[nebula-dsh]`），可重载插件重试。
 
@@ -33,7 +33,7 @@ Get-FileHash .\install.py -Algorithm SHA256
 | Linux | `$XDG_DATA_HOME/nebula-mcp`，未设置时为 `~/.local/share/nebula-mcp` |
 | Windows | `%LOCALAPPDATA%\nebula-mcp` |
 
-在 DSH **设置** 的 **Agent 预设** 正下方打开 **NebulaGraph**，用连接列表中的单选按钮选择当前连接；每行显示连接名称、用户名、地址和测试版本，点击连接行展开设置，修改后自动保存，密码在离开输入框后保存。展开后可点 **测试连接**，它会实际登录该连接并显示服务器版本和耗时，不会切换当前连接；测试成功后行描述显示 `v版本`，版本保存在当前 DSH Web 地址的浏览器本地存储，刷新或重启同一地址后保留；未测试、测试失败或清除站点数据后显示 `-`。点击 **新建连接** 会直接在列表末尾生成一行新连接，行摘要随下方编辑实时更新；字段完整并确认密码后自动保存，没有单独的创建/取消按钮。新行也可先测试当前输入（不落库）；放弃草稿点行尾垃圾桶。页面不显示 Python 运行时或 MCP 状态；安装或升级运行时后，工具不可用时先确认已选中连接，并按上面的步骤检查安装目录。MCP 可用不代表数据库可达；也可在新对话中挂载 `nebula_graph`，用 `nebula_test_connection` 测试。密码只填在 DSH 设置，保存在本机 DSH 凭据库；请勿在对话内提供密码。完整设置步骤见 [DSH 安装与配置](../README.md#deepseek-harness)。
+在 DSH **设置** 的 **Agent 预设** 正下方打开 **NebulaGraph**，用连接列表中的单选按钮选择当前连接；每行显示连接名称、用户名、地址和测试版本，点击连接行展开设置，修改后自动保存，密码在离开输入框后保存。展开后可点 **测试连接**，它会实际登录该连接并显示服务器版本和耗时，不会切换当前连接；测试成功后行描述显示 `v版本`，版本保存在当前 DSH Web 地址的浏览器本地存储，刷新或重启同一地址后保留；未测试、测试失败或清除站点数据后显示 `-`。点击 **新建连接** 会直接在列表末尾生成一行新连接，行摘要随下方编辑实时更新；字段完整并确认密码后自动保存，没有单独的创建/取消按钮。新行也可先测试当前输入（不落库）；放弃草稿点行尾垃圾桶。连接就绪后，页眉显示实际读写权限。已保存连接默认只读，可分别开启 **允许写入**；只有当前连接启用且运行时支持时，才会提供写工具。安装或升级运行时后，工具不可用时先确认已选中连接，并按上面的步骤检查安装目录。MCP 可用不代表数据库可达；也可在新对话中挂载 `nebula_graph`，用 `nebula_test_connection` 测试。密码只填在 DSH 设置，保存在本机 DSH 凭据库；请勿在对话内提供密码。完整设置步骤见 [DSH 安装与配置](../README.md#deepseek-harness)。
 
 DSH 当前将 MCP 工具结果展示为文本，不渲染上游 MCP Apps 的交互图/表；查询解释、表格文本和结构化结果仍会保留。
 

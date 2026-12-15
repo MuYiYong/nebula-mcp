@@ -4,7 +4,7 @@
 
 ## 安装
 
-1. 使用 DSH `0.2.2-rc.5` 或符合 `^0.2.2-rc.5` 的更新版本，在 **插件 → 发现** 从 [MuYiYong/dsh-marketplace](https://github.com/MuYiYong/dsh-marketplace) 安装 `dsh-nebula-mcp`。如未看到 **发现**，先在 **实验性插件** 启用 **自定义插件索引**。
+1. 使用 DSH `0.3.0-rc.2` 或符合 `^0.3.0-rc.2` 的更新版本，在 **插件 → 发现** 从 [MuYiYong/dsh-marketplace](https://github.com/MuYiYong/dsh-marketplace) 安装 `dsh-nebula-mcp`。如未看到 **发现**，先在 **实验性插件** 启用 **自定义插件索引**。
 2. 首次启动会自动准备运行时：插件下载便携 Python（python-build-standalone），校验 SHA-256，并执行当前 Release 的 `install.py --mode runtime --yes`，再下载 wheel 和依赖。首次需要网络，通常 1–3 分钟；不需要系统 Python 3.10+，不需要手动运行安装器。已有受管运行时的机器（包括旧版 `install.py` 安装的）会直接复用。网络受限时仍可按 [高级安装与配置](https://github.com/MuYiYong/nebula-mcp/blob/main/docs/configuration.md#dsh-runtime) 手动运行 `python3 install.py --mode runtime`；`--mode runtime` 不检测/修改 Codex，Release 说明里的 `--mode mcp` 是 Codex 入口，DSH 不要用。
 
 ## 配置和使用

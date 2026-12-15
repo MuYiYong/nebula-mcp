@@ -5,7 +5,7 @@
 <a id="dsh-runtime"></a>
 ## DeepSeek Harness 运行时
 
-DSH `0.2.2-rc.5` 或符合 `^0.2.2-rc.5` 的更新版本，可通过 [MuYiYong/dsh-marketplace](https://github.com/MuYiYong/dsh-marketplace) 安装 `dsh-nebula-mcp`。插件首次启动会自动准备受管运行时（便携 Python + 当前 Release 的 wheel/依赖），不需要手动安装 Python；下面的手动流程适用于网络受限、离线、更新旧版或需要固定运行时的场景。插件会复用已安装的运行时，不会自动升级共享运行时。已有运行时不支持写入时，请从 [最新 Release](https://github.com/MuYiYong/nebula-mcp/releases/latest) 下载并按以下步骤安装，再重启 DSH。
+DSH `0.3.0-rc.2` 或符合 `^0.3.0-rc.2` 的更新版本，可通过 [MuYiYong/dsh-marketplace](https://github.com/MuYiYong/dsh-marketplace) 安装 `dsh-nebula-mcp`。插件首次启动会自动准备受管运行时（便携 Python + 当前 Release 的 wheel/依赖），不需要手动安装 Python；下面的手动流程适用于网络受限、离线、更新旧版或需要固定运行时的场景。插件会复用已安装的运行时，不会自动升级共享运行时。已有运行时不支持写入时，请从 [最新 Release](https://github.com/MuYiYong/nebula-mcp/releases/latest) 下载并按以下步骤安装，再重启 DSH。
 
 自动引导会下载平台对应的便携 Python 到用户缓存目录（macOS `~/Library/Caches/nebula-mcp-bootstrap`，Linux `$XDG_CACHE_HOME/nebula-mcp-bootstrap`，Windows `%LOCALAPPDATA%\nebula-mcp-bootstrap`），校验 SHA-256，解压后执行 Release 的 `install.py --mode runtime --yes`，安装到下面的受管目录。首次需要网络，通常 1–3 分钟；失败原因会写入 DSH Host 日志（`[nebula-dsh]`），可重载插件重试。
 

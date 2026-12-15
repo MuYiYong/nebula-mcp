@@ -89,7 +89,7 @@ py -3 install.py --mode mcp
 
 ### 安装 DSH 组合包（运行时自动准备）
 
-需要 DeepSeek Harness（DSH）`0.2.2-rc.5` 或符合 `^0.2.2-rc.5` 的更新版本。插件首次启动会自动准备受管运行时（便携 Python + 当前 Release 的 wheel/依赖），不需要系统 Python 3.10+ 或手动运行安装器。
+需要 DeepSeek Harness（DSH）`0.3.0-rc.2` 或符合 `^0.3.0-rc.2` 的更新版本。插件首次启动会自动准备受管运行时（便携 Python + 当前 Release 的 wheel/依赖），不需要系统 Python 3.10+ 或手动运行安装器。
 
 1. 在 DSH 的 **插件 → 实验性插件** 启用 **自定义插件索引**，再到 **发现 → 添加索引源**，填入 [MuYiYong/dsh-marketplace 的索引地址](https://raw.githubusercontent.com/MuYiYong/dsh-marketplace/main/index.json)。搜索并安装 `dsh-nebula-mcp`，设置中显示为 **NebulaGraph**。
 2. 首次启动会自动准备运行时：插件下载便携 Python（python-build-standalone），执行当前 Release 的 `install.py --mode runtime --yes`，再下载 wheel 和依赖。首次需要网络，通常 1–3 分钟；已安装受管运行时的机器直接复用。

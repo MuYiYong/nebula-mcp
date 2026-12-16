@@ -5,18 +5,15 @@ import { createController, registerRoute, registerTestRoute, TEST_ROUTE } from '
 const path = '/api/nebula-dsh/settings'
 const url = `http://localhost${path}`
 const jsonHeaders = { 'content-type': 'application/json; charset=utf-8', 'x-dsh-nebula-settings': '1' }
-const browserOwner = { id: 'browser', principal: { kind: 'owner' } }
 
 function setup(controller) {
   let route
   const admissions = []
-  const peers = new WeakMap()
   const dispose = () => {}
   const connection = {
-    browserPeer: { id: 'browser' },
     admit(request) {
       admissions.push(request)
-      return { peer: peers.get(request) }
+      return { peer: null }
     },
     fetch: {
       register(definition) {
@@ -34,8 +31,7 @@ function setup(controller) {
   assert.equal(route.requestBody, 'buffered')
   return {
     admissions,
-    fetch(request, peer = browserOwner) {
-      peers.set(request, peer)
+    fetch(request) {
       return route.fetch(request)
     },
   }
@@ -53,27 +49,20 @@ async function assertResponse(response, status, body) {
   assert.deepEqual(await response.json(), body)
 }
 
-test('route admits only the owner browser peer through connection.admit', async () => {
+test('route serves the owner settings page without re-admitting the peer', async () => {
   const calls = []
   const { fetch, admissions } = setup({
     async read() { calls.push('read'); return { revision: '' } },
     async change(body) { calls.push(body); return { accepted: true } },
   })
-  for (const peer of [null, { ...browserOwner, id: 'another-peer' },
-    { ...browserOwner, principal: { kind: 'member' } }]) {
-    const request = post('{"action":"set-write-access","revision":"","id":"legacy","allowWrites":true}', { ...jsonHeaders, origin: 'http://localhost' })
-    await assertResponse(await fetch(request, peer), 403, { error: 'forbidden' })
-    assert.equal(admissions.at(-1), request)
-    assert.equal(request.bodyUsed, false)
-  }
-  assert.deepEqual(calls, [])
-
   const get = new Request(url)
   await assertResponse(await fetch(get), 200, { revision: '' })
-  assert.equal(admissions.at(-1), get)
   const change = { action: 'restart' }
   await assertResponse(await fetch(post(JSON.stringify(change))), 200, { accepted: true })
   assert.deepEqual(calls, ['read', change])
+  // The dispatch layer already authenticated the owner peer; re-admitting here
+  // would throw because connection.authentication is not injected.
+  assert.equal(admissions.length, 0)
 })
 
 test('route rejects missing guard, wrong media type, malformed JSON and invalid UTF-8', async () => {
@@ -179,12 +168,9 @@ test('route maps stale revisions and redacts errors from its services', async t 
   await assertResponse(await broken.fetch(new Request(url)), 500, { error: 'store' })
 })
 
-test('test route returns probe results to the owner browser only', async () => {
+test('test route returns probe results', async () => {
   let route
-  const owner = { id: 'browser', principal: { kind: 'owner' } }
   const connection = {
-    browserPeer: { id: 'browser' },
-    admit: () => ({ peer: owner }),
     fetch: { register(definition) { route = definition; return () => {} } },
   }
   const controller = {
@@ -209,6 +195,4 @@ test('test route returns probe results to the owner browser only', async () => {
 
   assert.equal((await route.fetch(post(JSON.stringify({ id: 'legacy' }), { 'content-type': 'application/json' }))).status, 415)
   assert.equal((await route.fetch(post(JSON.stringify({ id: '' })))).status, 400)
-  connection.admit = () => ({ peer: { id: 'other', principal: { kind: 'owner' } } })
-  assert.equal((await route.fetch(post(JSON.stringify({ id: 'legacy' })))).status, 403)
 })

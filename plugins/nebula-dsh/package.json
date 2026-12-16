@@ -1,6 +1,6 @@
 {
   "name": "dsh-nebula-mcp",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "private": true,
   "type": "module",
   "description": "YueShu graph database (NebulaGraph 5.x) integration with per-connection write opt-in for DeepSeek Harness.",

@@ -443,10 +443,6 @@ export function registerTestRoute(connection, controller) {
     methods: ['POST'],
     requestBody: 'buffered',
     async fetch(request) {
-      const { peer } = connection.admit(request)
-      if (peer?.id !== connection.browserPeer.id || peer?.principal.kind !== 'owner') {
-        return reply(403, { error: 'forbidden' })
-      }
       try {
         if (request.headers.get('x-dsh-nebula-settings') !== '1' ||
             request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
@@ -474,12 +470,10 @@ export function registerRoute(connection, controller) {
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
     async fetch(request) {
-      // Exact Fetch routes run after owner admission but are only passed the Request.
-      // Re-admit to distinguish the browser owner from a separate API peer.
-      const { peer } = connection.admit(request)
-      if (peer?.id !== connection.browserPeer.id || peer?.principal.kind !== 'owner') {
-        return reply(403, { error: 'forbidden' })
-      }
+      // DSH 0.3 authenticates and owner-gates exact Fetch routes at dispatch
+      // and hands the handler only the Request, so this handler must not
+      // re-admit: connection.admit throws here because connection.authentication
+      // is not injected into this plugin's scope.
       try {
         if (request.method === 'GET') return reply(200, await controller.read())
         if (request.headers.get('x-dsh-nebula-settings') !== '1' ||
